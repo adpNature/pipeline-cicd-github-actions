@@ -1,0 +1,20 @@
+{
+  "name": "calculadora-iva",
+  "version": "1.0.0",
+  "description": "Aplicación sencilla en Node.js para practicar un pipeline CI/CD con GitHub Actions",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "lint": "eslint .",
+    "build": "node scripts/build.js",
+    "test": "node --test",
+    "start": "node dist/index.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0"
+  }
+}

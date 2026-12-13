@@ -1,0 +1,120 @@
+# Pipeline CI/CD: build -> test -> deploy
+# Se ejecuta automáticamente en cada push a la rama principal (main).
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+
+# Mínimo privilegio: el GITHUB_TOKEN solo puede leer el repositorio.
+permissions:
+  contents: read
+
+# Una sola ejecución a la vez por rama. No se cancela la que está en curso,
+# porque cancelar un despliegue a medias puede dejar el entorno inconsistente.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------- BUILD
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Preparar Node.js y dependencias
+        uses: ./.github/actions/setup-app
+        with:
+          node-version: '24'
+
+      - name: Análisis estático (lint)
+        run: npm run lint
+
+      - name: Construir el artefacto
+        run: npm run build
+
+      - name: Identificar el artefacto por el SHA del commit
+        id: meta
+        run: echo "version=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Publicar el artefacto
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-${{ steps.meta.outputs.version }}
+          path: dist/
+          retention-days: 7
+
+  # ----------------------------------------------------------------- TEST
+  test:
+    name: Test
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Descargar el código (tests)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Preparar Node.js y dependencias
+        uses: ./.github/actions/setup-app
+        with:
+          node-version: '24'
+
+      - name: Descargar el artefacto del build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-${{ needs.build.outputs.version }}
+          path: dist/
+
+      - name: Ejecutar los tests contra el artefacto
+        run: npm test
+
+  # --------------------------------------------------------------- DEPLOY
+  deploy:
+    name: Deploy
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      # Sin checkout: el despliegue usa solo el artefacto, nunca vuelve a compilar.
+      - name: Descargar el artefacto del build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-${{ needs.build.outputs.version }}
+          path: dist/
+
+      - name: Comprobar que el artefacto corresponde a este commit
+        run: |
+          echo "Commit esperado: $GITHUB_SHA"
+          cat dist/build-info.json
+          grep -q "\"commit\": \"$GITHUB_SHA\"" dist/build-info.json
+          echo "OK: el artefacto se construyó a partir de este commit"
+
+      - name: Instalar Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Desplegar en producción
+        env:
+          DESTINO: production/app-${{ needs.build.outputs.version }}
+        run: |
+          echo "Desplegando app-${{ needs.build.outputs.version }} en el entorno production"
+          mkdir -p "$DESTINO"
+          cp -r dist/. "$DESTINO"
+          ls -l "$DESTINO"
+
+      - name: Prueba de humo sobre la versión desplegada
+        env:
+          DESTINO: production/app-${{ needs.build.outputs.version }}
+        run: |
+          SALIDA=$(node "$DESTINO/index.js" 100 general)
+          echo "$SALIDA"
+          echo "$SALIDA" | grep -q "Total: 121.00"
+          echo "OK: la versión desplegada responde correctamente"

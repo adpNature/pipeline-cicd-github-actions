@@ -1,0 +1,20 @@
+name: Preparar la aplicación
+description: Instala la versión fijada de Node.js y las dependencias exactas del lock file
+
+inputs:
+  node-version:
+    description: Versión de Node.js
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Instalar Node.js ${{ inputs.node-version }}
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+
+    - name: Instalar dependencias (npm ci)
+      run: npm ci
+      shell: bash
